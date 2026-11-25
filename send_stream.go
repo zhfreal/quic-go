@@ -497,7 +497,11 @@ func (s *SendStream) maybeGetRetransmission(maxBytes protocol.ByteCount, v proto
 	if needsSplit {
 		return newFrame, true
 	}
+	s.retransmissionQueue[0] = nil
 	s.retransmissionQueue = s.retransmissionQueue[1:]
+	if len(s.retransmissionQueue) == 0 {
+		s.retransmissionQueue = nil
+	}
 	return f, len(s.retransmissionQueue) > 0
 }
 

@@ -58,6 +58,7 @@ func (h *sendQueue) Send(p *packetBuffer, gsoSize uint16, ecn protocol.ECN) {
 			}
 		}
 	case <-h.runStopped:
+		p.Release()
 	default:
 		panic("sendQueue.Send would have blocked")
 	}
@@ -95,7 +96,15 @@ func (h *sendQueue) Run() error {
 				// 3. Eventual detection of loss PingFrame.
 				var tooLarge *DatagramTooLargeError
 				if !isSendMsgSizeErr(err) && !errors.As(err, &tooLarge) {
-					return err
+					e.buf.Release()
+					for {
+						select {
+						case rem := <-h.queue:
+							rem.buf.Release()
+						default:
+							return err
+						}
+					}
 				}
 			}
 			e.buf.Release()

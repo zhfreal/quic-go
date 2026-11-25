@@ -102,6 +102,7 @@ func (pm *pathManager) HandlePacket(
 		}
 		// evict the oldest path, if the last packet was received more than pathTimeout ago
 		pm.retireConnID(pm.paths[0].id)
+		clear(pm.paths[:1])
 		pm.paths = pm.paths[1:]
 	}
 

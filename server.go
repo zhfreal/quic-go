@@ -395,6 +395,7 @@ func (s *baseServer) handlePacket(p receivedPacket) {
 	select {
 	case s.receivedPackets <- p:
 	case <-s.errorChan:
+		p.buffer.Release()
 		return
 	default:
 		s.logger.Debugf("Dropping packet from %s (%d bytes). Server receive queue full.", p.remoteAddr, p.Size())
@@ -404,6 +405,7 @@ func (s *baseServer) handlePacket(p receivedPacket) {
 				Trigger: qlog.PacketDropDOSPrevention,
 			})
 		}
+		p.buffer.Release()
 	}
 }
 
@@ -811,6 +813,8 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 	}
 	connID, err := s.connIDGenerator.GenerateConnectionID()
 	if err != nil {
+		cancel(err)
+		p.buffer.Release()
 		return err
 	}
 	s.logger.Debugf("Changing connection ID to %s.", connID)
@@ -899,6 +903,7 @@ func (s *baseServer) handleNewConn(conn *wrappedConn) {
 }
 
 func (s *baseServer) sendRetry(p rejectedPacket) {
+	defer p.buffer.Release()
 	if err := s.sendRetryPacket(p); err != nil {
 		s.logger.Debugf("Error sending Retry packet: %s", err)
 	}

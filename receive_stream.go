@@ -249,6 +249,7 @@ func (s *ReceiveStream) readImpl(p []byte) (hasStreamWindowUpdate bool, hasConnW
 			s.currentFrame = nil
 			if s.currentFrameDone != nil {
 				s.currentFrameDone()
+				s.currentFrameDone = nil
 			}
 			s.errorRead = true
 			return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, io.EOF

@@ -168,6 +168,9 @@ func (m *connIDGenerator) RemoveRetiredConnIDs(now monotime.Time) {
 		m.connRunners.RemoveConnectionID(c.connID)
 		m.connIDsToRetire = m.connIDsToRetire[1:]
 	}
+	if len(m.connIDsToRetire) == 0 {
+		m.connIDsToRetire = nil
+	}
 }
 
 func (m *connIDGenerator) RemoveAll() {

@@ -118,7 +118,7 @@ func findSNIAndECH(data []byte) (sniPos, sniLen, echPos int, err error) {
 				}
 				listPos += 3 + sniLen
 			}
-			if sniPos == 0 {
+			if sniPos == -1 {
 				return 0, 0, 0, errors.New("SNI host_name not found")
 			}
 		case extTypeECH:

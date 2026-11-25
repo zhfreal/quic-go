@@ -35,7 +35,7 @@ func newUTLSQUICClient(tlsConf *tls.Config) (*utlsQUICConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	spec := chromeQUICClientHelloSpec(tlsConf.NextProtos)
+	spec := chromeQUICClientHelloSpec(uConf.NextProtos)
 
 	conn := utls.UQUICClient(&utls.QUICConfig{TLSConfig: uConf}, utls.HelloCustom)
 	if err := conn.ApplyPreset(spec); err != nil {
@@ -120,7 +120,11 @@ func signatureSchemesToStd(in []utls.SignatureScheme) []tls.SignatureScheme {
 
 func (c *utlsQUICConn) Start(ctx context.Context) error { return c.conn.Start(ctx) }
 func (c *utlsQUICConn) Close() error {
-	if c == nil || c.conn == nil {
+	if c == nil {
+		return nil
+	}
+	c.spec = nil
+	if c.conn == nil {
 		return nil
 	}
 	return c.conn.Close()
@@ -147,6 +151,9 @@ func (c *utlsQUICConn) SetTransportParameters(params []byte) {
 		// Our own marshaller produced these, so this is unreachable short of a bug.
 		panic(fmt.Sprintf("handshake BUG: cannot split marshalled transport parameters: %s", err))
 	}
+	if c.spec == nil {
+		return
+	}
 	for _, ext := range c.spec.Extensions {
 		if qtp, ok := ext.(*utls.QUICTransportParametersExtension); ok {
 			qtp.TransportParameters = tps
@@ -159,7 +166,7 @@ func (c *utlsQUICConn) SetTransportParameters(params []byte) {
 // splitTransportParameters parses a marshalled transport parameter blob back into
 // individual (id, value) pairs, preserving order.
 func splitTransportParameters(b []byte) (utls.TransportParameters, error) {
-	var tps utls.TransportParameters
+	tps := make(utls.TransportParameters, 0, 16)
 	for len(b) > 0 {
 		id, n, err := quicvarint.Parse(b)
 		if err != nil {
@@ -174,8 +181,11 @@ func splitTransportParameters(b []byte) (utls.TransportParameters, error) {
 		if uint64(len(b)) < l {
 			return nil, fmt.Errorf("transport parameter 0x%x truncated: want %d bytes, have %d", id, l, len(b))
 		}
-		val := make([]byte, l)
-		copy(val, b[:l])
+		var val []byte
+		if l > 0 {
+			val = make([]byte, l)
+			copy(val, b[:l])
+		}
 		b = b[l:]
 		tps = append(tps, &utls.FakeQUICTransportParameter{Id: id, Val: val})
 	}
@@ -205,6 +215,7 @@ func (c *utlsQUICConn) NextEvent() tls.QUICEvent {
 	case utls.QUICRejectedEarlyData:
 		out.Kind = tls.QUICRejectedEarlyData
 	case utls.QUICHandshakeDone:
+		c.spec = nil
 		out.Kind = tls.QUICHandshakeDone
 	case utls.QUICErrorEvent:
 		return newQUICErrorEvent(ev.Err)

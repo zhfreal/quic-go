@@ -91,11 +91,11 @@ func (h *datagramQueue) Pop() {
 
 // HandleDatagramFrame handles a received DATAGRAM frame.
 func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
-	data := make([]byte, len(f.Data))
-	copy(data, f.Data)
 	var queued bool
 	h.rcvMx.Lock()
 	if len(h.rcvQueue) < maxDatagramRcvQueueLen {
+		data := make([]byte, len(f.Data))
+		copy(data, f.Data)
 		h.rcvQueue = append(h.rcvQueue, data)
 		queued = true
 		select {
@@ -115,7 +115,11 @@ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
 		h.rcvMx.Lock()
 		if len(h.rcvQueue) > 0 {
 			data := h.rcvQueue[0]
+			h.rcvQueue[0] = nil
 			h.rcvQueue = h.rcvQueue[1:]
+			if len(h.rcvQueue) == 0 {
+				h.rcvQueue = nil
+			}
 			h.rcvMx.Unlock()
 			return data, nil
 		}
@@ -134,4 +138,8 @@ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
 func (h *datagramQueue) CloseWithError(e error) {
 	h.closeErr = e
 	close(h.closed)
+	h.rcvMx.Lock()
+	clear(h.rcvQueue)
+	h.rcvQueue = nil
+	h.rcvMx.Unlock()
 }

@@ -127,7 +127,11 @@ func (m *outgoingStreamsMap[T]) OpenStreamSync(ctx context.Context) (T, error) {
 			continue
 		}
 		str := m.openStream()
+		m.openQueue[0] = nil
 		m.openQueue = m.openQueue[1:]
+		if len(m.openQueue) == 0 {
+			m.openQueue = nil
+		}
 		m.maybeUnblockOpenSync()
 		return str, nil
 	}

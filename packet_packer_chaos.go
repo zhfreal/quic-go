@@ -154,7 +154,7 @@ func (p *packetPacker) appendChaosProtectedPayload(raw []byte, pl payload, paddi
 			}
 			continue
 		}
-		raw = append(raw, make([]byte, item.paddingLen)...)
+		raw = appendZeroPadding(raw, item.paddingLen)
 	}
 
 	// The whole point is that the packet size is unchanged, so verify it.

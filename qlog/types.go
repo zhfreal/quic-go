@@ -299,7 +299,9 @@ const (
 // ponytail: zero means absent; use an optional value if zero-valued checksums need to be logged.
 type DatagramPayloadChecksum uint32
 
+var castagnoliCRC32Table = crc32.MakeTable(crc32.Castagnoli)
+
 // CalculateDatagramPayloadChecksum computes the checksum of a UDP datagram payload.
 func CalculateDatagramPayloadChecksum(payload []byte) DatagramPayloadChecksum {
-	return DatagramPayloadChecksum(crc32.Checksum(payload, crc32.MakeTable(crc32.Castagnoli)))
+	return DatagramPayloadChecksum(crc32.Checksum(payload, castagnoliCRC32Table))
 }

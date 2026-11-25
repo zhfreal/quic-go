@@ -54,7 +54,8 @@ func (r *RingBuffer[T]) PopFront() T {
 	}
 	r.full = false
 	t := r.ring[r.headPos]
-	r.ring[r.headPos] = *new(T)
+	var zero T
+	r.ring[r.headPos] = zero
 	r.headPos++
 	if r.headPos == len(r.ring) {
 		r.headPos = 0
@@ -88,9 +89,6 @@ func (r *RingBuffer[T]) grow() {
 
 // Clear removes all elements.
 func (r *RingBuffer[T]) Clear() {
-	var zeroValue T
-	for i := range r.ring {
-		r.ring[i] = zeroValue
-	}
+	clear(r.ring)
 	r.headPos, r.tailPos, r.full = 0, 0, false
 }

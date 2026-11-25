@@ -167,7 +167,11 @@ func (f *framer) appendControlFrames(
 		if frameLen <= maxLen {
 			frames = append(frames, ackhandler.Frame{Frame: frame})
 			length += frameLen
+			f.pathResponses[0] = nil
 			f.pathResponses = f.pathResponses[1:]
+			if len(f.pathResponses) == 0 {
+				f.pathResponses = nil
+			}
 		}
 	}
 

@@ -176,7 +176,11 @@ func (h *connIDManager) updateConnectionID() {
 	}
 
 	front := h.queue[0]
+	clear(h.queue[:1])
 	h.queue = h.queue[1:]
+	if len(h.queue) == 0 {
+		h.queue = nil
+	}
 	h.activeSequenceNumber = front.SequenceNumber
 	h.activeConnectionID = front.ConnectionID
 	h.activeStatelessResetToken = &front.StatelessResetToken
@@ -269,7 +273,11 @@ func (h *connIDManager) GetConnIDForPath(id pathID) (protocol.ConnectionID, bool
 		return protocol.ConnectionID{}, false
 	}
 	front := h.queue[0]
+	clear(h.queue[:1])
 	h.queue = h.queue[1:]
+	if len(h.queue) == 0 {
+		h.queue = nil
+	}
 	h.pathProbing[id] = front
 	h.highestProbingID = front.SequenceNumber
 	h.addStatelessResetToken(front.StatelessResetToken)

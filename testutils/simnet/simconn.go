@@ -164,7 +164,9 @@ func (c *SimConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
 	var pkt Packet
 	var deadlineTimer <-chan time.Time
 	if !deadline.IsZero() {
-		deadlineTimer = time.After(time.Until(deadline))
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		deadlineTimer = timer.C
 	}
 
 	select {

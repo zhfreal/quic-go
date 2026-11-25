@@ -94,7 +94,11 @@ func (q *retransmissionQueue) GetFrame(encLevel protocol.EncryptionLevel, maxLen
 		f := r.crypto[0]
 		newFrame, needsSplit := f.MaybeSplitOffFrame(maxLen, v)
 		if newFrame == nil && !needsSplit { // the whole frame fits
+			r.crypto[0] = nil
 			r.crypto = r.crypto[1:]
+			if len(r.crypto) == 0 {
+				r.crypto = nil
+			}
 			return f
 		}
 		if newFrame != nil { // frame was split. Leave the original frame in the queue.
@@ -108,7 +112,11 @@ func (q *retransmissionQueue) GetFrame(encLevel protocol.EncryptionLevel, maxLen
 	if f.Length(v) > maxLen {
 		return nil
 	}
+	r.other[0] = nil
 	r.other = r.other[1:]
+	if len(r.other) == 0 {
+		r.other = nil
+	}
 	return f
 }
 

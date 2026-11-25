@@ -579,6 +579,9 @@ func (t *Transport) maybeStopListening() {
 
 func (t *Transport) handlePacket(p receivedPacket) {
 	if len(p.data) == 0 {
+		if p.buffer != nil {
+			p.buffer.Release()
+		}
 		return
 	}
 	if !wire.IsPotentialQUICPacket(p.data[0]) && !wire.IsLongHeaderPacket(p.data[0]) {
@@ -708,6 +711,9 @@ func (t *Transport) handleNonQUICPacket(p receivedPacket) {
 	// Strictly speaking, this is racy,
 	// but we only care about receiving packets at some point after ReadNonQUICPacket has been called.
 	if !t.readingNonQUICPackets.Load() {
+		if p.buffer != nil {
+			p.buffer.Release()
+		}
 		return
 	}
 	select {
@@ -718,6 +724,9 @@ func (t *Transport) handleNonQUICPacket(p receivedPacket) {
 				Raw:     qlog.RawInfo{Length: int(p.Size())},
 				Trigger: qlog.PacketDropDOSPrevention,
 			})
+		}
+		if p.buffer != nil {
+			p.buffer.Release()
 		}
 	}
 }
@@ -740,7 +749,11 @@ func (t *Transport) ReadNonQUICPacket(ctx context.Context, b []byte) (int, net.A
 		return 0, nil, ctx.Err()
 	case p := <-t.nonQUICPackets:
 		n := copy(b, p.data)
-		return n, p.remoteAddr, nil
+		addr := p.remoteAddr
+		if p.buffer != nil {
+			p.buffer.Release()
+		}
+		return n, addr, nil
 	case <-t.listening:
 		return 0, nil, errors.New("closed")
 	}

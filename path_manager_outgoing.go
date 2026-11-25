@@ -42,6 +42,11 @@ func (p *Path) Probe(ctx context.Context) error {
 	nextProbeDur := p.initialRTT
 	var timer *time.Timer
 	var timerChan <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -57,11 +62,12 @@ func (p *Path) Probe(ctx context.Context) error {
 			return ErrPathClosed
 		}
 
-		if timer != nil {
-			timer.Stop()
+		if timer == nil {
+			timer = time.NewTimer(nextProbeDur)
+			timerChan = timer.C
+		} else {
+			timer.Reset(nextProbeDur)
 		}
-		timer = time.NewTimer(nextProbeDur)
-		timerChan = timer.C
 	}
 }
 
@@ -247,6 +253,9 @@ func (pm *pathManagerOutgoing) NextPathToProbe() (_ protocol.ConnectionID, _ ack
 		// if the path doesn't exist in the map, it might have been abandoned
 		pm.pathsToProbe = pm.pathsToProbe[1:]
 	}
+	if len(pm.pathsToProbe) == 0 {
+		pm.pathsToProbe = nil
+	}
 	if id == invalidPathID {
 		return protocol.ConnectionID{}, ackhandler.Frame{}, nil, false
 	}
@@ -261,6 +270,9 @@ func (pm *pathManagerOutgoing) NextPathToProbe() (_ protocol.ConnectionID, _ ack
 	p.pathChallenges = append(p.pathChallenges, b)
 
 	pm.pathsToProbe = pm.pathsToProbe[1:]
+	if len(pm.pathsToProbe) == 0 {
+		pm.pathsToProbe = nil
+	}
 	p.enablePath()
 	select {
 	case p.probeSent <- struct{}{}:

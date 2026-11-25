@@ -893,11 +893,11 @@ func (p *packetPacker) PackMTUProbePacket(ping ackhandler.Frame, size protocol.B
 		frames: []ackhandler.Frame{ping},
 		length: ping.Frame.Length(v),
 	}
-	buffer := getPacketBuffer()
 	s, err := p.cryptoSetup.Get1RTTSealer()
 	if err != nil {
 		return shortHeaderPacket{}, nil, err
 	}
+	buffer := getPacketBuffer()
 	connID := p.getDestConnID()
 	pn, pnLen := p.pnManager.PeekPacketNumber(protocol.Encryption1RTT)
 	padding := size - p.shortHeaderPacketLength(connID, pnLen, pl) - protocol.ByteCount(s.Overhead())
@@ -910,12 +910,12 @@ func (p *packetPacker) PackMTUProbePacket(ping ackhandler.Frame, size protocol.B
 }
 
 func (p *packetPacker) PackPathProbePacket(connID protocol.ConnectionID, frames []ackhandler.Frame, v protocol.Version) (shortHeaderPacket, *packetBuffer, error) {
-	pn, pnLen := p.pnManager.PeekPacketNumber(protocol.Encryption1RTT)
-	buf := getPacketBuffer()
 	s, err := p.cryptoSetup.Get1RTTSealer()
 	if err != nil {
 		return shortHeaderPacket{}, nil, err
 	}
+	pn, pnLen := p.pnManager.PeekPacketNumber(protocol.Encryption1RTT)
+	buf := getPacketBuffer()
 	var l protocol.ByteCount
 	for _, f := range frames {
 		l += f.Frame.Length(v)
@@ -927,6 +927,7 @@ func (p *packetPacker) PackPathProbePacket(connID protocol.ConnectionID, frames 
 	padding := protocol.MinInitialPacketSize - p.shortHeaderPacketLength(connID, pnLen, payload) - protocol.ByteCount(s.Overhead())
 	packet, err := p.appendShortHeaderPacket(buf, connID, pn, pnLen, s.KeyPhase(), payload, padding, protocol.MinInitialPacketSize, s, false, v)
 	if err != nil {
+		buf.Release()
 		return shortHeaderPacket{}, nil, err
 	}
 	packet.IsPathProbePacket = true
@@ -1062,7 +1063,7 @@ func (p *packetPacker) appendPacketPayload(raw []byte, pl payload, paddingLen pr
 		}
 	}
 	if paddingLen > 0 {
-		raw = append(raw, make([]byte, paddingLen)...)
+		raw = appendZeroPadding(raw, paddingLen)
 	}
 	// Randomize the order of the control frames.
 	// This makes sure that the receiver doesn't rely on the order in which frames are packed.
@@ -1109,3 +1110,17 @@ var _ ackhandler.FrameHandler = emptyHandler{}
 
 func (emptyHandler) OnAcked(wire.Frame) {}
 func (emptyHandler) OnLost(wire.Frame)  {}
+
+var zeroPaddingBytes [protocol.MaxPacketBufferSize]byte
+
+func appendZeroPadding(raw []byte, n protocol.ByteCount) []byte {
+	for n > 0 {
+		chunk := int(n)
+		if chunk > len(zeroPaddingBytes) {
+			chunk = len(zeroPaddingBytes)
+		}
+		raw = append(raw, zeroPaddingBytes[:chunk]...)
+		n -= protocol.ByteCount(chunk)
+	}
+	return raw
+}
