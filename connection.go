@@ -2535,6 +2535,7 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 				c.logShortHeaderPacket(probe, protocol.ECNNon, buf.Len())
 				c.registerPackedShortHeaderPacket(probe, protocol.ECNNon, now)
 				tr.WriteTo(buf.Data, c.conn.RemoteAddr())
+				buf.Release()
 				// There's (likely) more data to send. Loop around again.
 				c.scheduleSending()
 				return nil

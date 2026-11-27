@@ -1385,3 +1385,69 @@ func TestServer0RTTQueueing(t *testing.T) {
 		require.Contains(t, eventRecorder.Events(qlog.PacketDropped{}), event)
 	}
 }
+
+func TestServerHandleInitialConnIDCollision(t *testing.T) {
+	var eventRecorder events.Recorder
+	var server *testServer
+	destConnID := randConnID(8)
+	var collided bool
+	server = newTestServer(t, &serverOpts{
+		eventRecorder: &eventRecorder,
+		newConn: func(
+			ctx context.Context,
+			cancel context.CancelCauseFunc,
+			conn sendConn,
+			runner connRunner,
+			origDestConnID protocol.ConnectionID,
+			retrySrcConnID *protocol.ConnectionID,
+			clientDestConnID protocol.ConnectionID,
+			dConnID protocol.ConnectionID,
+			srcConnID protocol.ConnectionID,
+			connIDGenerator ConnectionIDGenerator,
+			statelessResetter *statelessResetter,
+			conf *Config,
+			tlsConf *tls.Config,
+			tokenGenerator *handshake.TokenGenerator,
+			clientAddressValidated bool,
+			rtt time.Duration,
+			tracer qlogwriter.Trace,
+			logger utils.Logger,
+			v protocol.Version,
+		) *wrappedConn {
+			// Simulate a concurrent Initial winning AddWithConnID right before
+			// handleInitialImpl registers this connection.
+			if !collided {
+				collided = true
+				require.True(t, server.tr.AddWithConnID(destConnID, randConnID(8), &mockPacketHandler{packets: make(chan receivedPacket, 1)}))
+			}
+			return newConnection(
+				ctx, cancel, conn, runner, origDestConnID, retrySrcConnID,
+				clientDestConnID, dConnID, srcConnID, connIDGenerator,
+				statelessResetter, conf, tlsConf, tokenGenerator,
+				clientAddressValidated, rtt, tracer, logger, v,
+			)
+		},
+	})
+	server.statelessResetter = newStatelessResetter(nil)
+
+	conn := newUDPConnLocalhost(t)
+	srcConnID := randConnID(6)
+
+	p := getValidInitialPacket(t, conn.LocalAddr(), srcConnID, destConnID)
+	hdr, _, _, err := wire.ParsePacket(p.data)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- server.handleInitialImpl(p, hdr)
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("handleInitialImpl deadlocked on connection ID collision")
+	}
+
+	require.True(t, collided)
+	checkConnectionClose(t, conn, &eventRecorder, destConnID, srcConnID, qerr.ConnectionRefused)
+}

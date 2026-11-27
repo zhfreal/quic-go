@@ -839,16 +839,22 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 		s.logger,
 		hdr.Version,
 	)
-	conn.handlePacket(p)
 	// Adding the connection will fail if the client's chosen Destination Connection ID is already in use.
 	// This is very unlikely: Even if an attacker chooses a connection ID that's already in use,
 	// under normal circumstances the packet would just be routed to that connection.
 	// The only time this collision will occur if we receive the two Initial packets at the same time.
 	if added := s.tr.AddWithConnID(hdr.DestConnectionID, connID, conn); !added {
-		delete(s.zeroRTTQueues, hdr.DestConnectionID)
-		conn.closeWithTransportError(ConnectionRefused)
+		if q, ok := s.zeroRTTQueues[hdr.DestConnectionID]; ok {
+			for _, qp := range q.packets {
+				qp.buffer.Release()
+			}
+			delete(s.zeroRTTQueues, hdr.DestConnectionID)
+		}
+		cancel(nil)
+		s.refuseNewConn(p, hdr)
 		return nil
 	}
+	conn.handlePacket(p)
 	// Pass queued 0-RTT to the newly established connection.
 	if q, ok := s.zeroRTTQueues[hdr.DestConnectionID]; ok {
 		for _, p := range q.packets {

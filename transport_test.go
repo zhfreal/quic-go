@@ -227,6 +227,42 @@ func TestTransportStatelessResetReceiving(t *testing.T) {
 	}
 }
 
+func TestTransportStatelessResetReceivingReleasesBuffer(t *testing.T) {
+	mockConn := &mockPacketConn{readErrs: make(chan error)}
+	tr := &Transport{
+		Conn:               mockConn,
+		ConnectionIDLength: 4,
+	}
+	tr.init(true)
+	defer tr.Close()
+	defer mockConn.Close()
+
+	connID := protocol.ParseConnectionID([]byte{9, 10, 11, 12})
+	token := protocol.StatelessResetToken{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	b, err := wire.AppendShortHeader(nil, connID, 1337, 2, protocol.KeyPhaseOne)
+	require.NoError(t, err)
+	b = append(b, token[:]...)
+
+	destroyChan := make(chan error, 1)
+	conn1 := &mockPacketHandler{destruction: destroyChan}
+	(*packetHandlerMap)(tr).AddResetToken(token, conn1)
+
+	// Use largeBufferPool so tr.listen()'s basicConn.ReadPacket (which pops from bufferPool)
+	// cannot race with our refCount assertion after Release().
+	buf := getLargePacketBuffer()
+	buf.Data = buf.Data[:len(b)]
+	copy(buf.Data, b)
+	tr.handlePacket(receivedPacket{buffer: buf, data: buf.Data})
+
+	select {
+	case err := <-destroyChan:
+		require.ErrorIs(t, err, &qerr.StatelessResetError{})
+	case <-time.After(time.Second):
+		t.Fatal("timeout")
+	}
+	require.Zero(t, buf.refCount)
+}
+
 func TestTransportStatelessResetSending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const rtt = 10 * time.Millisecond

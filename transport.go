@@ -614,6 +614,9 @@ func (t *Transport) handlePacket(p receivedPacket) {
 	// exceedingly rare. In the unlikely event that a stateless reset is misrouted to an existing connection,
 	// it is to be expected that the next stateless reset will be correctly detected.
 	if isStatelessReset := t.maybeHandleStatelessReset(p.data); isStatelessReset {
+		if p.buffer != nil {
+			p.buffer.Release()
+		}
 		return
 	}
 	if !wire.IsLongHeaderPacket(p.data[0]) {

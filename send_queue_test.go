@@ -205,3 +205,20 @@ func TestSendQueueSendProbe(t *testing.T) {
 		addr: localAddr,
 	})
 }
+
+func TestSendQueueSendProbeReleasesBuffer(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	c := NewMockSendConn(mockCtrl)
+	q := newSendQueue(c)
+
+	addr := &net.UDPAddr{IP: net.IPv4(42, 42, 42, 42), Port: 42}
+	localAddr := netip.MustParseAddr("43.43.43.43")
+	c.EXPECT().WriteTo([]byte("foobar"), addr, packetInfo{
+		addr: localAddr,
+	})
+	buf := getPacketWithContents([]byte("foobar"))
+	q.SendProbe(buf, addr, packetInfo{
+		addr: localAddr,
+	})
+	require.Zero(t, buf.refCount)
+}
