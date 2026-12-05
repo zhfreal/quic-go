@@ -37,6 +37,8 @@ func TestUTLSConfigFromStd_Nil(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, uConf)
 	require.Equal(t, uint16(utls.VersionTLS13), uConf.MinVersion)
+	require.Equal(t, uint16(utls.VersionTLS13), uConf.MaxVersion)
+	require.True(t, uConf.SessionTicketsDisabled)
 }
 
 func TestUTLSConfigFromStd_UnsupportedFields(t *testing.T) {

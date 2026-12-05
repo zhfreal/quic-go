@@ -52,7 +52,11 @@ func newUTLSQUICClient(tlsConf *tls.Config) (*utlsQUICConn, error) {
 // something like VerifyConnection would quietly weaken certificate validation.
 func utlsConfigFromStd(c *tls.Config) (*utls.Config, error) {
 	if c == nil {
-		return &utls.Config{MinVersion: utls.VersionTLS13}, nil
+		return &utls.Config{
+			MinVersion:             utls.VersionTLS13,
+			MaxVersion:             utls.VersionTLS13,
+			SessionTicketsDisabled: true,
+		}, nil
 	}
 	if c.VerifyConnection != nil {
 		// Takes a crypto/tls ConnectionState, which uTLS will never produce.

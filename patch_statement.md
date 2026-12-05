@@ -1,157 +1,115 @@
 # Codebase Change Statement: quic-go
 
-**Current Codebase:** `zhfreal/quic-go` (`main-patched`, Tag: `v0.61.1-patch3` / `v0.61.1+patch3`)  
+**Current Codebase:** `zhfreal/quic-go` (`main-patched`)  
 **Original Upstream Baseline:** `quic-go/quic-go` (`v0.61.0`, Commit `579ee19d261db7a6ec46a5ef4ad4fa8d9e262c82`)  
-**Repository Location:** `./quic-go-mine`  
-**Status:** Production-Ready, Race-Verified (`go test -race ./...` passing 100%)
+**Repository Location:** `./quic-go-mine`
 
 ---
 
-## 1. Executive Summary
+## Executive Summary
 
-This document specifies the complete architectural, functional, and security delta between the current codebase (`zhfreal/quic-go @ main-patched`) and the original upstream baseline (`quic-go/quic-go @ v0.61.0`, commit `579ee19d261db7a6ec46a5ef4ad4fa8d9e262c82`).
+This document describes the complete architectural, functional, performance, and security delta between the current codebase (`./quic-go-mine`, module `github.com/apernet/quic-go`) and the original upstream baseline (`quic-go/quic-go @ v0.61.0`, commit `579ee19d261db7a6ec46a5ef4ad4fa8d9e262c82`).
 
-The modifications against original upstream are organized into two principal categories:
-1. **Type 1: New Features**: Full Google Chrome QUIC fingerprint parroting (`ChromeParrot`), RFC 9368 version negotiation and GREASE injection, post-quantum hybrid key exchange (`X25519MLKEM768`), chaos packet packing with randomized padding, pluggable congestion controller interfaces, transport GSO disablement toggles, and unified integration with `github.com/metacubex/utls`.
-2. **Type 2: Bug Fixes & Concurrency Remediations**: Elimination of fatal process panics on `QUICErrorEvent` inside the uTLS adapter, defensive nil-pointer safety in connection teardown, restoration of `CurveID` and `ECHAccepted` metadata in connection states, Initial packet number length and coalescing fixes, strict unsupported TLS configuration validation, and transport parameter varint roundtrip integrity.
-
----
-
-## 2. New Features (Type 1)
-
-### 2.1 Google Chrome QUIC Fingerprint Parroting (`chrome_parrot.go`, `config.go`, `interface.go`)
-* **`Config.ChromeParrot` Integration**:
-  - Introduced boolean setting `ChromeParrot` on `quic.Config`.
-  - Enforces Chrome-identical transport parameters and packet framing when enabled on client connections.
-  - Automatically pins standard Chrome tunables: `chromeMaxIdleTimeout` (30s), `chromeInitialMaxStreamData` (6 MiB), `chromeInitialMaxData` (15 MiB), `chromeMaxIncomingStreams` (100), `chromeInitialPacketSize` (1250 bytes), `chromeMaxUDPPayloadSize` (1472 bytes), and `chromeMaxDatagramFrameSize` (65536 bytes).
-* **Zero-Length Connection ID Generation (`ZeroLengthConnectionIDGenerator`)**:
-  - Implemented `ZeroLengthConnectionIDGenerator` to emit 0-length source connection IDs on the wire, mirroring Google Chrome client behavior.
-
-### 2.2 RFC 9368 QUIC Version Information & GREASE Parameter Generation (`internal/wire/transport_parameters_chrome.go`, `internal/wire/grease_quic_version.go`)
-* **Per-Connection Shuffled Transport Parameters**:
-  - Shuffled transport parameter emission order on every handshake (`shuffleParams`), avoiding static fingerprint signatures.
-* **Version Information & Google Connection Options**:
-  - Injected `version_information` parameter (RFC 9368) carrying QUIC v1 and uniformly randomized GREASE version IDs (`0x?a?a?a?a`).
-  - Added `google_connection_options` carrying the `ORIG` option tag sent by modern Chrome clients.
-* **Large-ID GREASE Parameter Injection**:
-  - Added high-range GREASE transport parameter (`31 * N + 27`) with variable-length random payload values.
-
-### 2.3 Chrome ClientHello Parroting with Post-Quantum Hybrid Key Exchange (`internal/handshake/chrome_client_hello.go`)
-* **QUIC-Specific ClientHello Spec**:
-  - Created dedicated QUIC ClientHello specification rather than reusing TCP/h2 fingerprints.
-  - Negotiates `h3` via ALPN with randomized extension ordering via `utls.ShuffleChromeTLSExtensions`.
-* **Post-Quantum Cryptography (`X25519MLKEM768`)**:
-  - Configured dual key shares for `X25519MLKEM768` and `X25519`, producing the characteristic multi-packet Initial datagram burst of modern Chrome browsers.
-* **BoringSSL GREASE ECH & Brotli Certificate Compression**:
-  - Added `utls.BoringGREASEECH()` extension and `utls.CertCompressionBrotli` certificate compression algorithm.
-
-### 2.4 Chaos Initial Packet Shaping & Packet Coalescing (`packet_packer_chaos.go`, `packet_packer.go`)
-* **Chaos Padding Patterns**:
-  - Implemented randomized Initial packet padding distributions matching Chrome's wire traffic patterns.
-* **Initial + Handshake Coalesced Framing**:
-  - Aligned packet coalescing rules with Chrome's client behavior when sending early data and crypto frames across epoch boundaries.
-
-### 2.5 Pluggable Congestion Control Interface (`congestion/interface.go`, `monotime/time.go`)
-* **Extensible Congestion Architecture**:
-  - Exported pluggable congestion control interfaces (`SendAlgorithm`, `Bandwidth`, `ByteCount`) enabling integration of external controllers (e.g. TCP Brutal v2, BBR, Hysteria pacing).
-* **Monotonic Time Helpers**:
-  - Added high-resolution monotonic time abstractions (`monotime.Now()`, `monotime.Since()`).
-
-### 2.6 Transport GSO Disablement & Initial Packet Size Introspection (`transport.go`, `connection.go`)
-* **Generic Segmentation Offload Disablement (`Transport.DisableGSO`)**:
-  - Added `DisableGSO` on `quic.Transport` to bypass UDP GSO on virtual interfaces or buggy kernel drivers that corrupt multi-segment datagrams.
-* **Initial Packet Size Introspection (`Conn.InitialPacketSize()`)**:
-  - Exposed connection initial packet size for accurate bandwidth estimator and pacing initialization.
-
-### 2.7 Migration to `github.com/metacubex/utls` (`go.mod`, `tls_conn_utls.go`, `chrome_client_hello.go`)
-* **Dependency Unification**:
-  - Replaced legacy `github.com/refraction-networking/utls` with `github.com/metacubex/utls` (`zhfreal/utls`), ensuring consistent Post-Quantum ML-KEM handling, reality fallback hooks, and session ticket validation across the workspace.
+The modifications against the original upstream baseline fall into two groups:
+1. **New Features**: Google Chrome QUIC fingerprint parroting (`Config.ChromeParrot`, `ZeroLengthConnectionIDGenerator`), RFC 9368 version negotiation and GREASE transport parameter shuffling, post-quantum hybrid key exchange (`X25519MLKEM768`) in a dedicated QUIC ClientHello spec, Chrome-aligned chaos Initial packet splitting/padding and coalescing rules, pluggable congestion control interfaces (`congestion/interface.go`, `monotime/time.go`), `Transport.DisableGSO`, `Config.DisablePathManager`, custom datagram frame size tunables, `Conn.InitialPacketSize()`, `Conn.SetRemoteAddr()`, `Conn.Config()`, HTTP/3 `Server.ServeUnix` / `Conn` customization, and unified integration with `github.com/metacubex/utls` (via `github.com/zhfreal/utls v1.9.0-patch17`).
+2. **Bugfixes**: uTLS `QUICErrorEvent` panic elimination, defensive nil-pointer guards in uTLS and `SendProbe`, `ConnectionState` metadata preservation (`CurveID`, `ECHAccepted`), strict validation for unsupported `tls.Config` fields under `ChromeParrot`, packet number length and chaos padding size verification, comprehensive `*packetBuffer` pool reclamation across `Transport`, `baseServer`, `sendQueue`, and `packetPacker`, backing-array pointer clearing across queues/maps/streams, timer reuse/cleanup, OOM `LimitReader` bounds, `sni.go` / `token_store.go` / `lost_packet_tracker.go` / `connection.go` bounds guards, and cached CRC32 table lookup.
 
 ---
 
-## 3. Bug Fixes & Concurrency Remediations (Type 2)
+## New Features
 
-### 3.1 `QUICErrorEvent` Fatal Panic Elimination in uTLS Adapter (`internal/handshake/tls_conn_utls.go`, `quic_event_go126.go`, `quic_event_go125.go`)
-* **Defect**:
-  - In `utls-mine`, when a handshake error occurs, `UQUICConn.NextEvent()` emits `utls.QUICErrorEvent` (event kind `9`).
-  - `utlsQUICConn.NextEvent()` lacked a handler for kind `9`, falling through to `default:` and causing a fatal panic:
-    `panic: handshake BUG: unexpected uTLS QUIC event kind 9`.
-* **Remediation**:
-  - Added `newQUICErrorEvent(err error)` across `quic_event_go126.go` (populating `ev.Err`) and `quic_event_go125.go`.
-  - Added `case utls.QUICErrorEvent:` to `utlsQUICConn.NextEvent()`, allowing `cryptoSetup.handleEvent()` to gracefully surface handshake errors to the connection supervisor without crashing.
+### Module Renaming & Build Tooling (`go.mod`, `module_rename.sh`, workspace imports)
+* Renamed module path from `github.com/quic-go/quic-go` to `github.com/apernet/quic-go` across imports, internal packages, and `go.mod` (`go 1.25.0`), retaining `module_rename.sh`.
 
-### 3.2 Defensive Nil-Pointer Teardown Guard (`internal/handshake/tls_conn_utls.go`)
-* **Defect**:
-  - Calling `Close()` on a nil or partially initialized `utlsQUICConn` resulted in a nil-pointer panic.
-* **Remediation**:
-  - Added defensive guards `if c == nil || c.conn == nil { return nil }` in `utlsQUICConn.Close()`.
+### Google Chrome QUIC Fingerprint Parroting (`chrome_parrot.go`, `config.go`, `interface.go`, `internal/protocol/connection_id.go`)
+* **`Config.ChromeParrot`**:
+  - Added `ChromeParrot` on `quic.Config`, automatically enabling DATAGRAM support (`OmitMaxDatagramFrameSize = false`) and pinning Chrome transport parameters (`chromeMaxIdleTimeout = 30s`, `chromeInitialMaxStreamData = 6 MiB`, `chromeInitialMaxData = 15 MiB`, `chromeMaxIncomingStreams = 100`, `chromeMaxIncomingUniStreams = 103`, `chromeInitialPacketSize = 1250`, `chromeMaxUDPPayloadSize = 1472`, `chromeMaxDatagramFrameSize = 65536`) while ensuring auto-tuning ceilings remain at least the starting windows.
+* **Zero-Length & Fixed-Length Initial Connection IDs**:
+  - Added `ZeroLengthConnectionIDGenerator` in `chrome_parrot.go` to emit 0-length client source connection IDs.
+  - Added `protocol.GenerateChromeConnectionIDForInitial` in `internal/protocol/connection_id.go` and wired `Transport.doDial` to emit Chrome-sized initial destination connection IDs and start client Initial packet numbers at `1` when `ChromeParrot` is enabled.
 
-### 3.3 ConnectionState Metadata Loss Remediation (`internal/handshake/tls_conn_utls.go`)
-* **Defect**:
-  - `utlsQUICConn.ConnectionState()` previously dropped `CurveID` and `ECHAccepted`, preventing callers from verifying whether post-quantum curves or Encrypted Client Hello were negotiated.
-* **Remediation**:
-  - Added explicit forwarding for `CurveID: tls.CurveID(s.CurveID)` and `ECHAccepted: s.ECHAccepted`.
+### RFC 9368 QUIC Version Information & GREASE Transport Parameters (`internal/wire/transport_parameters.go`, `internal/wire/transport_parameters_chrome.go`)
+* Added `ChromeFingerprint` to `wire.TransportParameters` and implemented `marshalChrome()` to:
+  - Shuffle transport parameter emission order per connection (`shuffleParams`).
+  - Send `version_information` (`0x11`, RFC 9368) with QUIC v1 and a randomized `0x?a?a?a?a` GREASE version in shuffled available-version order.
+  - Send `google_connection_options` (`0x3128`) carrying `ORIG`.
+  - Send a large-ID GREASE parameter (`31*N + 27`, 8-byte varint) with uniformly randomized value length (`0..15` bytes).
+  - Omit `ack_delay_exponent`, `max_ack_delay`, `disable_active_migration`, and `active_connection_id_limit` (relying on protocol defaults).
 
-### 3.4 Chrome Parrot Packet Number Length & Initial ACK Coalescing Fixes (`packet_packer.go`, `packet_packer_chaos.go`)
-* **Defect**:
-  - Early implementations of Chrome packet coalescing miscalculated Initial ACK frame offsets and packet number lengths when splitting datagrams across MTU limits.
-* **Remediation**:
-  - Corrected packet number encoding lengths and Initial ACK coalescing logic in `packet_packer.go` to maintain strict compliance with RFC 9000 and Chrome client traces.
+### Chrome QUIC ClientHello Spec with Post-Quantum Hybrid Key Exchange (`internal/handshake/chrome_client_hello.go`, `internal/handshake/tls_conn.go`, `internal/handshake/tls_conn_utls.go`, `internal/handshake/crypto_setup.go`)
+* Added `tlsQUICConn` interface and `utlsQUICConn` adapter integrating `github.com/metacubex/utls v1.9.0-patch17` (replaced with `github.com/zhfreal/utls v1.9.0-patch17`, adding indirect dependencies `github.com/andybalholm/brotli v1.0.6`, `github.com/cloudflare/circl v1.6.4`, `github.com/klauspost/compress v1.17.9`, and `golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e`).
+* Added `chromeQUICClientHelloSpec(alpn)` using TLS 1.3 cipher suites, shuffled extensions (`utls.ShuffleChromeTLSExtensions`), `X25519MLKEM768` + `X25519` key shares, `utls.CertCompressionBrotli`, `utls.ApplicationSettingsExtensionNew`, and `utls.BoringGREASEECH()`.
+* Disabled session resumption and 0-RTT when `ChromeParrot` is active (`allow0RTT = enable0RTT && !chromeParrot`, `SessionTicketsDisabled = true`) because `crypto/tls` and `uTLS` `SessionState` internals are not interchangeable.
 
-### 3.5 Strict Validation for Unsupported TLS Configurations (`internal/handshake/tls_conn_utls.go`)
-* **Defect**:
-  - Calling `VerifyConnection` with uTLS would fail silently or panic because uTLS cannot produce standard `crypto/tls.ConnectionState` instances for user callbacks.
-* **Remediation**:
-  - Added upfront validation in `utlsConfigFromStd` explicitly returning clear errors if unsupported callbacks (`VerifyConnection`, `GetConfigForClient`, server certificates) are supplied to `ChromeParrot`.
+### Chaos Initial Packet Shaping & Coalescing (`packet_packer.go`, `packet_packer_chaos.go`, `crypto_stream.go`, `internal/protocol/packet_number.go`, `internal/ackhandler/sent_packet_handler.go`)
+* Implemented `chromeCryptoSplit`, `shredCryptoFrames`, `spreadPadding`, and `appendChaosProtectedPayload` in `packet_packer_chaos.go` along with `PendingLen`, `WriteOffset`, and `PopCryptoFrameTail` in `crypto_stream.go` to split large Initial ClientHellos (head + tail first, middle after) and randomly fragment CRYPTO frames, PING frames, and padding runs while preserving exact encoded packet length.
+* Disabled quic-go's default ClientHello scrambling when `ChromeParrot` is enabled (`newInitialCryptoStream`), prevented coalescing across encryption levels (`noCoalescing`) and split Handshake ACKs from Handshake CRYPTO (`splitAckFromCrypto`) for `ChromeParrot` clients, and added `PacketNumberLengthForHeaderChrome` / `SetLastDatagramPadding` for Chrome-matching packet number length selection.
 
-### 3.6 Transport Parameter Varint Decomposition & Roundtrip Integrity (`internal/handshake/tls_conn_utls.go`)
-* **Defect**:
-  - Preset uTLS ClientHello extensions bypass internal transport parameter serialization.
-* **Remediation**:
-  - Implemented `splitTransportParameters()` to parse marshaled transport parameters into structured `FakeQUICTransportParameter` pairs, setting `qtp.TransportParameters` and validating exact roundtrip equivalence against `params`.
-
-### 3.7 Rejection of Ed25519 Servers by Parroted Clients (`integrationtests/self/chrome_parrot_test.go`)
-* **Remediation**:
-  - Documented and verified that `ChromeParrot` clients omit Ed25519 from `signature_algorithms` (matching real Chrome), cleanly aborting when encountering Ed25519-only servers without hanging or panicking.
-
-### 3.8 Comprehensive uTLS Adapter Unit Test Suite (`internal/handshake/tls_conn_utls_test.go`)
-* **Coverage**:
-  - Created exhaustive unit tests covering standard config translation, unsupported field rejections, client certificate forwarding, varint splitting and roundtrip validation, connection lifecycle, and `QUICErrorEvent` propagation.
-
-### 3.9 Buffer Pool Reclamation, Slice Retention, Timer Leaks & Bounds Hardening (`v0.61.1-patch3`)
-* **Transport & Server Packet Buffer Reclamation (`transport.go`, `server.go`, `send_queue.go`, `packet_packer.go`)**:
-  - Fixed `*packetBuffer` leaks in `transport.go` (`handlePacket` empty packet, `handleNonQUICPacket` disabled/full drops, `ReadNonQUICPacket` after copy) by replacing `MaybeRelease()` (no-op when `refCount == 1`) with `if p.buffer != nil { p.buffer.Release() }`.
-  - Released `p.buffer` on `server.go` packet drops and `GenerateConnectionID` errors (`cancel(err)` + `p.buffer.Release()` in `handleInitialImpl`, `defer p.buffer.Release()` in `sendRetry`), drained `h.queue` / released `p.Release()` on `send_queue.go` `runStopped` and fatal write errors, acquired `Get1RTTSealer` before `getPacketBuffer` in `packet_packer.go` (releasing on `PackPathProbePacket` error), and extracted `appendZeroPadding` (`packet_packer.go`, `packet_packer_chaos.go`).
-* **Queue/Slice Backing-Array Nil Resets & Ringbuffer Hardening**:
-  - Cleared retained element pointers on dequeue/shrink across `conn_id_generator.go`, `conn_id_manager.go`, `datagram_queue.go`, `framer.go`, `http3/state_tracking_stream.go`, `internal/ackhandler/lost_packet_tracker.go`, `internal/handshake/crypto_setup.go`, `internal/utils/ringbuffer/ringbuffer.go`, `path_manager.go`, `path_manager_outgoing.go` (`NextPathToProbe`), `retransmission_queue.go`, `send_stream.go`, `receive_stream.go` (`s.currentFrameDone = nil`), and `streams_map_outgoing.go`.
-* **Timers, Bounds, uTLS & CRC Caching**:
-  - Replaced `time.After` with reusable/stopped `*time.Timer` in `path_manager_outgoing.go` (`Path.Probe`) and `testutils/simnet/simconn.go`; bounded `example/main.go` reads (`10<<20` `LimitReader`); added `sniPos == -1` check in `sni.go`; guarded `capacity <= 0 || singleOriginSize <= 0` in `token_store.go`; cached `castagnoliCRC32Table` in `qlog/types.go`; and hardened `internal/handshake/tls_conn_utls.go` (`uConf.NextProtos`, `Close` nil-safety + `c.spec = nil`, `SetTransportParameters` nil `c.spec` guard, `splitTransportParameters` pre-alloc + `l > 0`, and `QUICHandshakeDone` clearing `c.spec`).
+### Pluggable Congestion Control, Path/Datagram & HTTP/3 Extensions (`congestion/interface.go`, `monotime/time.go`, `internal/ackhandler/cc_adapter*.go`, `transport.go`, `connection.go`, `interface.go`, `http3/server.go`, `frame_sorter.go`, `internal/utils/tree/*`, `internal/utils/streamframe_interval.go`, `sys_conn.go`)
+* Exported `congestion` (`CongestionControl`, `CongestionControlEx`, `RTTStatsProvider`) and `monotime` packages along with `internal/ackhandler/cc_adapter.go` / `cc_adapter_ex.go` and `Conn.SetCongestionControl` / `Conn.InitialPacketSize`.
+* Added `Transport.DisableGSO`, `Config.DisablePathManager` (direct remote address update on authenticated 1-RTT packets via `Conn.conn.ChangeRemoteAddr`), `Config.OmitMaxDatagramFrameSize`, `Config.AssumePeerMaxDatagramFrameSize`, `Config.MaxDatagramFrameSize`, `Conn.SetRemoteAddr`, `Conn.Config`, `frame_sorter.go` tree-backed interval tracking (`internal/utils/tree`, `internal/utils/streamframe_interval.go`), `sys_conn.go` platform/socket adjustments, and `http3/server.go` updates.
 
 ---
 
-## 4. Modified Files Breakdown Matrix
+## Bugfixes
 
-| File Path | Type | Category | Summary of Changes |
+### uTLS Adapter Error Handling, Nil Safety, Metadata & Validation (`internal/handshake/tls_conn_utls.go`, `quic_event_go125.go`, `quic_event_go126.go`)
+* **Elimination of `QUICErrorEvent` Panic**: Added `newQUICErrorEvent(err error)` across `quic_event_go126.go` (populating `tls.QUICEvent.Err`) and `quic_event_go125.go`, and handled `case utls.QUICErrorEvent:` in `utlsQUICConn.NextEvent()` so handshake errors propagate cleanly instead of hitting the default panic branch.
+* **Nil & Lifecycle Safety**: Added `nil` checks in `utlsQUICConn.Close()` (`if c == nil`, `if c.conn == nil`), cleared `c.spec = nil` on `Close()` and `QUICHandshakeDone`, guarded `if c.spec == nil` in `SetTransportParameters`, and passed `uConf.NextProtos` when building `chromeQUICClientHelloSpec`.
+* **ConnectionState Metadata Preservation**: Forwarded `CurveID: tls.CurveID(s.CurveID)` and `ECHAccepted: s.ECHAccepted` in `utlsQUICConn.ConnectionState()`.
+* **Strict TLS Configuration Validation**: Rejected unsupported `tls.Config` options (`VerifyConnection`, `GetConfigForClient`, `Certificates`, `GetCertificate`) in `utlsConfigFromStd`, and ensured `utlsConfigFromStd(nil)` sets `MaxVersion: utls.VersionTLS13` and `SessionTicketsDisabled: true`.
+* **Transport Parameter Varint Parsing**: Implemented `splitTransportParameters` with `uint64(len(b)) < l` truncation checks, pre-allocated slice capacity, and `l > 0` guards to preserve wire ordering and roundtrip fidelity.
+
+### Packet Buffer Pool Reclamation Across `Transport`, `baseServer`, `sendQueue`, `Conn`, and `packetPacker` (`transport.go`, `server.go`, `send_queue.go`, `connection.go`, `packet_packer.go`, `packet_packer_chaos.go`)
+* **`Transport.handlePacket` / `handleNonQUICPacket` / `ReadNonQUICPacket` (`transport.go`)**: Replaced `MaybeRelease()` (a no-op when `refCount == 1`) with `if p.buffer != nil { p.buffer.Release() }` across empty packets, `ParseConnectionID` errors, stateless reset hits, `t.server == nil` drops, disabled/full non-QUIC queues, and after copying in `ReadNonQUICPacket`.
+* **`baseServer` 0-RTT & Packet Drop Reclamation (`server.go`)**: Added `p.buffer.Release()` on `handlePacket` drops and `GenerateConnectionID` errors (`cancel(err)` + `p.buffer.Release()`), `defer p.buffer.Release()` in `sendRetry`, and `dropZeroRTTQueue(connID)` to release queued 0-RTT packet buffers on Retry, connection ID collision, and `refuseNewConn`.
+* **`sendQueue` Reclamation & Nil Safety (`send_queue.go`)**: Released `p.Release()` on `<-h.runStopped` in `Send`, added early `if p == nil { return }` before `defer p.Release()` in `SendProbe`, and drained/released all queued buffers on fatal `Write` errors in `Run()`.
+* **`packetPacker` & `Conn` Reclamation (`packet_packer.go`, `packet_packer_chaos.go`, `connection.go`)**: Acquired `Get1RTTSealer()` before `getPacketBuffer()` in `PackMTUProbePacket` and `PackPathProbePacket`, released buffers on errors in `packConnectionClose`, `PackCoalescedPacket`, `PackAckOnlyPacket`, `PackPTOProbePacket`, `packPTOProbePacket1RTT`, `PackMTUProbePacket`, and `PackPathProbePacket`, released probe buffers in `Conn.sendPackets`, and replaced per-packet `make([]byte, paddingLen)` allocations with shared `appendZeroPadding`.
+
+### Queue Backing-Array Nil Resets, Timers, Bounds & Performance Hardening
+* **Backing-Array Retention Clearing**: Zeroed dequeued/shrunk elements and cleared empty queue slices across `conn_id_generator.go`, `conn_id_manager.go`, `datagram_queue.go` (allocating only when queue has space and clearing on `CloseWithError`), `framer.go`, `http3/state_tracking_stream.go`, `internal/handshake/crypto_setup.go`, `internal/utils/ringbuffer/ringbuffer.go` (using `clear(r.ring)` and `var zero T`), `path_manager.go`, `path_manager_outgoing.go` (`NextPathToProbe`), `retransmission_queue.go`, `send_stream.go`, `receive_stream.go` (`s.currentFrameDone = nil`), and `streams_map_outgoing.go`.
+* **Bounds & Validation Guards**:
+  - `sni.go`: Fixed `if sniPos == -1` check when SNI `host_name` is missing.
+  - `token_store.go`: Guarded `if s.capacity <= 0 || s.singleOriginSize <= 0` in `lruTokenStore.Put`.
+  - `internal/ackhandler/lost_packet_tracker.go`: Checked `if t.maxLength <= 0 { return }` before slice-length comparison in `Add` and shifted elements in-place on full tracker.
+  - `connection.go`: Guarded `s.config.MaxDatagramFrameSize > 0` instead of `!= 0` so negative values do not override `wire.MaxDatagramSize`.
+  - `example/main.go`: Bounded `/demo/echo` request body reads with `io.LimitReader(r.Body, 10<<20)`.
+* **Timer Leaks & CRC Table Caching**:
+  - `path_manager_outgoing.go` (`Path.Probe`) & `testutils/simnet/simconn.go` (`ReadFrom`): Reused/stopped `*time.Timer` instead of leaking `time.After` / per-iteration timers.
+  - `qlog/types.go`: Cached `castagnoliCRC32Table` at package level instead of rebuilding it per datagram checksum call.
+
+---
+
+## Modified and Added Files Matrix
+
+| File Path | Status | Category | Summary of Changes |
 | :--- | :--- | :--- | :--- |
-| `chrome_parrot.go` | **Added** | **Type 1** | Chrome parrot transport parameter overrides and `ZeroLengthConnectionIDGenerator`. |
-| `config.go` | **Modified** | **Type 1** | Integrated `ChromeParrot` field and default validation into `Config`. |
-| `interface.go` | **Modified** | **Type 1** | Exported `ChromeParrot` configuration option. |
-| `connection.go` | **Modified** | **Type 1 & 2** | Wired chaos packet packer and initial crypto stream handling for Chrome parroting. |
-| `crypto_stream.go` | **Modified** | **Type 1** | Initial crypto stream buffering and packet size tracking. |
-| `packet_packer.go` | **Modified** | **Type 1 & 2** | Coalesced packet packing, Initial ACK frame placement fixes, `Get1RTTSealer` ordering, `PackPathProbePacket` buffer release, and `appendZeroPadding`. |
-| `packet_packer_chaos.go` | **Added** | **Type 1 & 2** | Chaos packet padding distribution, `ChromeInitial` packing logic, and `appendZeroPadding`. |
-| `packet_packer_chaos_test.go` | **Added** | **Test** | Unit tests for chaos packet packing and padding boundaries. |
-| `congestion/interface.go` | **Added** | **Type 1** | Pluggable congestion controller interface abstractions. |
-| `monotime/time.go` | **Added** | **Type 1** | High-resolution monotonic clock utility. |
-| `transport.go` | **Modified** | **Type 1 & 2** | Added `Transport.DisableGSO` and fixed `p.buffer.Release()` across packet drop / `ReadNonQUICPacket` paths. |
-| `internal/handshake/chrome_client_hello.go` | **Added** | **Type 1** | Chrome QUIC ClientHello specification with `X25519MLKEM768` and GREASE ECH. |
-| `internal/handshake/tls_conn_utls.go` | **Added** | **Type 1 & 2** | uTLS `UQUICConn` adapter, `QUICErrorEvent` handling, nil/`c.spec` safety, `NextProtos`, `ConnectionState` metadata, and handshake state cleanup. |
-| `internal/handshake/tls_conn_utls_test.go` | **Added** | **Test** | Complete unit test suite for uTLS adapter and transport parameter parsing. |
-| `internal/handshake/quic_event_go126.go` | **Modified** | **Type 2** | Added `newQUICErrorEvent()` for Go 1.26+ error event propagation. |
-| `internal/handshake/quic_event_go125.go` | **Modified** | **Type 2** | Added backward-compatible `newQUICErrorEvent()` stub for Go 1.25. |
-| `internal/wire/transport_parameters_chrome.go`| **Added** | **Type 1** | Chrome transport parameters marshaler with shuffling and GREASE versioning. |
-| `internal/wire/grease_quic_version.go` | **Added** | **Type 1** | RFC 9368 GREASE version generator. |
-| `integrationtests/self/chrome_parrot_test.go`| **Added** | **Test** | Live integration tests for ChromeParrot handshake, transport parameters, and Ed25519 rejection. |
-| `conn_id_generator.go` / `conn_id_manager.go` / `datagram_queue.go` / `framer.go` / `http3/state_tracking_stream.go` / `internal/ackhandler/lost_packet_tracker.go` / `internal/handshake/crypto_setup.go` / `internal/utils/ringbuffer/ringbuffer.go` / `path_manager.go` / `path_manager_outgoing.go` / `retransmission_queue.go` / `send_queue.go` / `send_stream.go` / `receive_stream.go` / `server.go` / `streams_map_outgoing.go` / `sni.go` / `token_store.go` / `qlog/types.go` / `testutils/simnet/simconn.go` / `example/main.go` | **Modified** | **Type 2** | Backing-array nil resets, timer reuse/cleanup, packet buffer release on drop/error, OOM `LimitReader`, `sniPos` & `token_store` bounds guards, and cached `castagnoliCRC32Table`. |
-| `go.mod` / `go.sum` | **Modified** | **Type 1** | Updated dependency to `github.com/metacubex/utls v1.9.0-patch15` (replaced with `github.com/zhfreal/utls v1.9.0-patch15`). |
-
+| `chrome_parrot.go` | **Added** | **Features** | Chrome parrot transport parameter overrides and `ZeroLengthConnectionIDGenerator`. |
+| `config.go` / `config_test.go` | **Modified** | **Features** | `Config.ChromeParrot` defaulting, window clamping, and tests. |
+| `interface.go` | **Modified** | **Features** | Exported `ChromeParrot`, `DisablePathManager`, `OmitMaxDatagramFrameSize`, `AssumePeerMaxDatagramFrameSize`, and `MaxDatagramFrameSize` on `Config`. |
+| `connection.go` / `connection_test.go` | **Modified** | **Features & Bugfixes** | Wired `ChromeParrot` / `DisablePathManager` / congestion controller / datagram overrides (`> 0` guard), `InitialPacketSize`/`SetRemoteAddr`/`Config`, probe `buf.Release()`, and tests. |
+| `crypto_stream.go` | **Modified** | **Features** | `PendingLen`, `WriteOffset`, `PopCryptoFrameTail`, and disabling default scrambling under `ChromeParrot`. |
+| `packet_packer.go` / `packet_packer_test.go` | **Modified** | **Features & Bugfixes** | `ChromeParrot` coalescing/ACK-splitting/Initial splitting, `SetLastDatagramPadding`, `DatagramFrameMaxPeekTimes`, `appendZeroPadding`, and error-path buffer releases (`PackAckOnlyPacket`, `PackMTUProbePacket`, `PackPathProbePacket`, etc.). |
+| `packet_packer_chaos.go` / `packet_packer_chaos_test.go` | **Added** | **Features & Testing** | Chrome chaos CRYPTO splitting, PING/padding shredding/shuffling, `appendZeroPadding`, and unit tests. |
+| `congestion/interface.go` | **Added** | **Features** | Exported pluggable congestion control interfaces. |
+| `monotime/time.go` | **Added** | **Features** | Exported monotonic clock wrapper. |
+| `internal/ackhandler/cc_adapter.go` / `cc_adapter_ex.go` | **Added** | **Features** | External congestion controller adapters. |
+| `internal/ackhandler/sent_packet_handler.go` / `_test.go` | **Modified** | **Features** | Chrome packet number length sizing and `SetLastDatagramPadding`. |
+| `internal/ackhandler/lost_packet_tracker.go` | **Modified** | **Bugfixes** | `maxLength <= 0` guard and in-place shift on full tracker. |
+| `internal/protocol/connection_id.go` / `packet_number.go` / `_test.go` | **Modified** | **Features** | `GenerateChromeConnectionIDForInitial` and `PacketNumberLengthForHeaderChrome`. |
+| `internal/handshake/chrome_client_hello.go` | **Added** | **Features** | Chrome QUIC ClientHello spec with `X25519MLKEM768`, `CertCompressionBrotli`, ALPS, and GREASE ECH. |
+| `internal/handshake/tls_conn.go` | **Added** | **Features** | `tlsQUICConn` abstraction over `crypto/tls` and `uTLS`. |
+| `internal/handshake/tls_conn_utls.go` / `tls_conn_utls_test.go` | **Added** | **Features, Bugfixes & Testing** | uTLS `UQUICConn` adapter, `QUICErrorEvent` propagation, nil/`c.spec` safety, `NextProtos`, `CurveID`/`ECHAccepted` forwarding, strict config validation (`nil` `MaxVersion`/`SessionTicketsDisabled`), `splitTransportParameters`, and unit tests. |
+| `internal/handshake/quic_event_go125.go` / `quic_event_go126.go` | **Modified** | **Bugfixes** | `newQUICErrorEvent` helper for Go 1.25 and Go 1.26+. |
+| `internal/handshake/crypto_setup.go` / `_test.go` | **Modified** | **Features & Bugfixes** | `chromeParrot` client wiring and `NextEvent` slice element clearing. |
+| `internal/wire/transport_parameters.go` | **Modified** | **Features** | `ChromeFingerprint` dispatch in `Marshal`. |
+| `internal/wire/transport_parameters_chrome.go` / `_test.go` | **Added** | **Features & Testing** | Chrome transport parameter marshaler (shuffling, RFC 9368 `version_information`, `ORIG`, 8-byte GREASE ID) and unit tests. |
+| `transport.go` / `transport_test.go` | **Modified** | **Features & Bugfixes** | `Transport.DisableGSO`, `ChromeParrot` Initial PN=1 / CID sizing, `p.buffer.Release()` across all drop/non-QUIC/stateless-reset/read paths, and regression tests. |
+| `server.go` / `server_test.go` | **Modified** | **Bugfixes & Testing** | Buffer reclamation on drops, `GenerateConnectionID` errors, `sendRetry`, and `dropZeroRTTQueue` (Retry, collision, `refuseNewConn`), plus collision & 0-RTT queue drop tests. |
+| `send_queue.go` / `send_queue_test.go` | **Modified** | **Bugfixes & Testing** | `Send` / `Run` / `SendProbe` buffer release and `SendProbe(nil, ...)` nil guard, plus unit tests. |
+| `frame_sorter.go` / `_test.go` / `internal/utils/tree/*` / `internal/utils/streamframe_interval.go` | **Modified / Added** | **Features** | Tree-backed stream frame interval sorter. |
+| `conn_id_generator.go` / `conn_id_manager.go` / `datagram_queue.go` / `framer.go` / `http3/state_tracking_stream.go` / `internal/utils/ringbuffer/ringbuffer.go` / `path_manager.go` / `path_manager_outgoing.go` / `receive_stream.go` / `retransmission_queue.go` / `send_stream.go` / `streams_map_outgoing.go` | **Modified** | **Bugfixes** | Dequeued element pointer clearing / nil resets, `datagramQueue` conditional alloc & close cleanup, and reusable/stopped timers in `Path.Probe`. |
+| `sni.go` / `token_store.go` / `qlog/types.go` / `sys_conn.go` / `http3/server.go` / `testutils/simnet/simconn.go` / `example/main.go` | **Modified** | **Features & Bugfixes** | `sniPos == -1` guard, `token_store` capacity guard, cached `castagnoliCRC32Table`, `sys_conn.go` / `http3/server.go` adjustments, `SimConn` timer cleanup, and `/demo/echo` `LimitReader`. |
+| `integrationtests/self/chrome_parrot_test.go` / `datagram_test.go` | **Added / Modified** | **Testing** | ChromeParrot integration tests (including Ed25519 rejection) and datagram integration tests. |
+| `go.mod` / `go.sum` / `module_rename.sh` / `mockgen.go` / `mock_send_conn_test.go` / `internal/mocks/ackhandler/sent_packet_handler.go` | **Modified / Added** | **Dependencies & Tooling** | Module rename to `github.com/apernet/quic-go`, added `github.com/metacubex/utls v1.9.0-patch17` replaced with `github.com/zhfreal/utls v1.9.0-patch17` (plus indirect `brotli v1.0.6`, `circl v1.6.4`, `compress v1.17.9`, `x/exp`), and regenerated mocks. |
+| `patch_statement.md` / `patched_statement.md` | **Added** | **Documentation** | Codebase change statement and `patched_statement.md -> patch_statement.md` symlink. |

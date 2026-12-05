@@ -28,10 +28,10 @@ func newLostPacketTracker(maxLength int) *lostPacketTracker {
 }
 
 func (t *lostPacketTracker) Add(p protocol.PacketNumber, sendTime monotime.Time) {
+	if t.maxLength <= 0 {
+		return
+	}
 	if len(t.lostPackets) == t.maxLength {
-		if t.maxLength <= 0 {
-			return
-		}
 		copy(t.lostPackets, t.lostPackets[1:])
 		t.lostPackets[len(t.lostPackets)-1] = lostPacket{
 			PacketNumber: p,

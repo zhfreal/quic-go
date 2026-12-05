@@ -1084,3 +1084,13 @@ func TestPackPathProbePacket(t *testing.T) {
 	require.True(t, p.IsPathProbePacket)
 	require.False(t, p.IsPathMTUProbePacket)
 }
+
+func TestPackAckOnlyPacketReleasesBufferOnError(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveClient)
+	tp.sealingManager.EXPECT().Get1RTTSealer().Return(nil, handshake.ErrKeysNotYetAvailable)
+
+	_, buf, err := tp.packer.PackAckOnlyPacket(1300, monotime.Now(), protocol.Version1)
+	require.ErrorIs(t, err, handshake.ErrKeysNotYetAvailable)
+	require.Nil(t, buf)
+}

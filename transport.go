@@ -597,7 +597,9 @@ func (t *Transport) handlePacket(p receivedPacket) {
 				Trigger: qlog.PacketDropHeaderParseError,
 			})
 		}
-		p.buffer.MaybeRelease()
+		if p.buffer != nil {
+			p.buffer.Release()
+		}
 		return
 	}
 
@@ -643,7 +645,9 @@ func (t *Transport) handlePacket(p receivedPacket) {
 				Trigger: qlog.PacketDropUnknownConnectionID,
 			})
 		}
-		p.buffer.MaybeRelease()
+		if p.buffer != nil {
+			p.buffer.Release()
+		}
 		return
 	}
 	t.server.handlePacket(p)

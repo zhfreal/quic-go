@@ -744,7 +744,7 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 
 	if token == nil && s.verifySourceAddress != nil && s.verifySourceAddress(p.remoteAddr) {
 		// Retry invalidates all 0-RTT packets sent.
-		delete(s.zeroRTTQueues, hdr.DestConnectionID)
+		s.dropZeroRTTQueue(hdr.DestConnectionID)
 		select {
 		case s.retryQueue <- rejectedPacket{receivedPacket: p, hdr: hdr}:
 		default:
@@ -844,12 +844,7 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 	// under normal circumstances the packet would just be routed to that connection.
 	// The only time this collision will occur if we receive the two Initial packets at the same time.
 	if added := s.tr.AddWithConnID(hdr.DestConnectionID, connID, conn); !added {
-		if q, ok := s.zeroRTTQueues[hdr.DestConnectionID]; ok {
-			for _, qp := range q.packets {
-				qp.buffer.Release()
-			}
-			delete(s.zeroRTTQueues, hdr.DestConnectionID)
-		}
+		s.dropZeroRTTQueue(hdr.DestConnectionID)
 		cancel(nil)
 		s.refuseNewConn(p, hdr)
 		return nil
@@ -868,8 +863,19 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 	return nil
 }
 
+func (s *baseServer) dropZeroRTTQueue(connID protocol.ConnectionID) {
+	if q, ok := s.zeroRTTQueues[connID]; ok {
+		for _, qp := range q.packets {
+			if qp.buffer != nil {
+				qp.buffer.Release()
+			}
+		}
+		delete(s.zeroRTTQueues, connID)
+	}
+}
+
 func (s *baseServer) refuseNewConn(p receivedPacket, hdr *wire.Header) {
-	delete(s.zeroRTTQueues, hdr.DestConnectionID)
+	s.dropZeroRTTQueue(hdr.DestConnectionID)
 	select {
 	case s.connectionRefusedQueue <- rejectedPacket{receivedPacket: p, hdr: hdr}:
 	default:

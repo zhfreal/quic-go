@@ -222,3 +222,12 @@ func TestSendQueueSendProbeReleasesBuffer(t *testing.T) {
 	})
 	require.Zero(t, buf.refCount)
 }
+
+func TestSendQueueSendProbeNilSafety(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	c := NewMockSendConn(mockCtrl)
+	q := newSendQueue(c)
+	require.NotPanics(t, func() {
+		q.SendProbe(nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, packetInfo{})
+	})
+}

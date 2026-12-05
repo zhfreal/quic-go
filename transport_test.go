@@ -263,6 +263,33 @@ func TestTransportStatelessResetReceivingReleasesBuffer(t *testing.T) {
 	require.Zero(t, buf.refCount)
 }
 
+func TestTransportHandlePacketDropsReleaseBuffer(t *testing.T) {
+	mockConn := &mockPacketConn{readErrs: make(chan error)}
+	tr := &Transport{
+		Conn:               mockConn,
+		ConnectionIDLength: 4,
+	}
+	require.NoError(t, tr.init(true))
+	defer tr.Close()
+	defer mockConn.Close()
+
+	t.Run("header parse error", func(t *testing.T) {
+		buf := getLargePacketBuffer()
+		// Short header packet shorter than 1 + ConnectionIDLength (4) triggers ParseConnectionID error.
+		buf.Data = append(buf.Data[:0], 0x40, 0x01, 0x02)
+		tr.handlePacket(receivedPacket{buffer: buf, data: buf.Data})
+		require.Zero(t, buf.refCount)
+	})
+
+	t.Run("no server configured", func(t *testing.T) {
+		buf := getLargePacketBuffer()
+		// Long header packet with valid length so ParseConnectionID succeeds, dropped because t.server == nil.
+		buf.Data = append(buf.Data[:0], 0xc0, 0x00, 0x00, 0x00, 0x01, 0x04, 1, 2, 3, 4, 0x00)
+		tr.handlePacket(receivedPacket{buffer: buf, data: buf.Data})
+		require.Zero(t, buf.refCount)
+	})
+}
+
 func TestTransportStatelessResetSending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const rtt = 10 * time.Millisecond

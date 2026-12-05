@@ -350,7 +350,7 @@ var newConnection = func(
 	}
 	if s.config.EnableDatagrams && !s.config.OmitMaxDatagramFrameSize {
 		params.MaxDatagramFrameSize = wire.MaxDatagramSize
-		if s.config.MaxDatagramFrameSize != 0 {
+		if s.config.MaxDatagramFrameSize > 0 {
 			params.MaxDatagramFrameSize = protocol.ByteCount(s.config.MaxDatagramFrameSize)
 		}
 	} else {
@@ -480,7 +480,7 @@ var newClientConnection = func(
 	}
 	if s.config.EnableDatagrams && !s.config.OmitMaxDatagramFrameSize {
 		params.MaxDatagramFrameSize = wire.MaxDatagramSize
-		if s.config.MaxDatagramFrameSize != 0 {
+		if s.config.MaxDatagramFrameSize > 0 {
 			params.MaxDatagramFrameSize = protocol.ByteCount(s.config.MaxDatagramFrameSize)
 		}
 	} else {

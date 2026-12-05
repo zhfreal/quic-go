@@ -65,9 +65,10 @@ func (h *sendQueue) Send(p *packetBuffer, gsoSize uint16, ecn protocol.ECN) {
 }
 
 func (h *sendQueue) SendProbe(p *packetBuffer, addr net.Addr, info packetInfo) {
-	if p != nil {
-		defer p.Release()
+	if p == nil {
+		return
 	}
+	defer p.Release()
 	h.conn.WriteTo(p.Data, addr, info)
 }
 

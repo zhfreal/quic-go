@@ -1451,3 +1451,29 @@ func TestServerHandleInitialConnIDCollision(t *testing.T) {
 	require.True(t, collided)
 	checkConnectionClose(t, conn, &eventRecorder, destConnID, srcConnID, qerr.ConnectionRefused)
 }
+
+func TestServerDropZeroRTTQueueReleasesBuffers(t *testing.T) {
+	var eventRecorder events.Recorder
+	s := newTestServer(t, &serverOpts{acceptEarly: true, eventRecorder: &eventRecorder})
+	connID := randConnID(8)
+	buf1 := getLargePacketBuffer()
+	buf1.Data = append(buf1.Data[:0], 1, 2, 3)
+	buf2 := getLargePacketBuffer()
+	buf2.Data = append(buf2.Data[:0], 4, 5, 6)
+	s.zeroRTTQueues[connID] = &zeroRTTQueue{
+		packets: []receivedPacket{
+			{buffer: buf1, data: buf1.Data},
+			{buffer: buf2, data: buf2.Data},
+		},
+	}
+
+	addr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}
+	initialPkt := getValidInitialPacket(t, addr, randConnID(6), connID)
+	hdr, _, _, err := wire.ParsePacket(initialPkt.data)
+	require.NoError(t, err)
+	s.refuseNewConn(initialPkt, hdr)
+
+	require.NotContains(t, s.zeroRTTQueues, connID)
+	require.Zero(t, buf1.refCount)
+	require.Zero(t, buf2.refCount)
+}
