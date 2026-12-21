@@ -169,6 +169,8 @@ func TestUTLSQUICConn_NextEvent_ErrorEventMapping(t *testing.T) {
 	require.Equal(t, quicErrorEvent, ev.Kind)
 	if quicErrorEvent != -1 {
 		require.Equal(t, testErr, extractQUICEventError(ev))
+	} else {
+		require.EqualError(t, extractQUICEventError(ev), testErr.Error())
 	}
 }
 
