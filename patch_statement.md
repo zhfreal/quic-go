@@ -2,7 +2,8 @@
 
 **Current Codebase:** `zhfreal/quic-go` (`main-patched`)  
 **Original Upstream Baseline:** `quic-go/quic-go` (`v0.61.0`, Commit `579ee19d261db7a6ec46a5ef4ad4fa8d9e262c82`)  
-**Repository Location:** `./quic-go-mine`
+**Repository Location:** `./quic-go-mine`  
+**Supported Targets:** Windows (`386`, `amd64`, `arm64`), Linux (`386`, `amd64`, `arm` `GOARM=5,6,7`, `arm64`), macOS (`darwin/amd64`, `darwin/arm64`)
 
 ---
 
@@ -12,7 +13,7 @@ This document describes the complete architectural, functional, performance, and
 
 The modifications against the original upstream baseline fall into two groups:
 1. **New Features**: Google Chrome QUIC fingerprint parroting (`Config.ChromeParrot`, `ZeroLengthConnectionIDGenerator`), RFC 9368 version negotiation and GREASE transport parameter shuffling, post-quantum hybrid key exchange (`X25519MLKEM768`) in a dedicated QUIC ClientHello spec, Chrome-aligned chaos Initial packet splitting/padding and coalescing rules, pluggable congestion control interfaces (`congestion/interface.go`, `monotime/time.go`), `Transport.DisableGSO`, `Config.DisablePathManager`, custom datagram frame size tunables, `Conn.InitialPacketSize()`, `Conn.SetRemoteAddr()`, `Conn.Config()`, HTTP/3 `Server.ServeUnix` / `Conn` customization, and unified integration with `github.com/metacubex/utls` (via `github.com/zhfreal/utls v1.9.0-patch21`).
-2. **Bugfixes**: uTLS `QUICErrorEvent` panic elimination, defensive nil-pointer guards in uTLS and `SendProbe`, `ConnectionState` metadata preservation (`CurveID`, `ECHAccepted`), strict validation for unsupported `tls.Config` fields under `ChromeParrot`, packet number length and chaos padding size verification, comprehensive `*packetBuffer` pool reclamation across `Transport`, `baseServer`, `sendQueue`, and `packetPacker`, backing-array pointer clearing across queues/maps/streams, timer reuse/cleanup, OOM `LimitReader` bounds, `sni.go` / `token_store.go` / `lost_packet_tracker.go` / `connection.go` bounds guards, and cached CRC32 table lookup.
+2. **Bugfixes**: uTLS `QUICErrorEvent` panic elimination, defensive nil-pointer guards in uTLS and `SendProbe`, `ConnectionState` metadata preservation (`CurveID`, `ECHAccepted`), strict validation for unsupported `tls.Config` fields under `ChromeParrot`, packet number length and chaos padding size verification, comprehensive `*packetBuffer` pool reclamation across `Transport`, `baseServer`, `sendQueue`, and `packetPacker`, backing-array pointer clearing across queues/maps/streams, timer reuse/cleanup, OOM `LimitReader` bounds, `sni.go` / `token_store.go` / `lost_packet_tracker.go` / `connection.go` bounds guards, 32-bit `quicvarint` test portability, and cached CRC32 table lookup.
 
 ---
 
@@ -45,9 +46,9 @@ The modifications against the original upstream baseline fall into two groups:
 * Implemented `chromeCryptoSplit`, `shredCryptoFrames`, `spreadPadding`, and `appendChaosProtectedPayload` in `packet_packer_chaos.go` along with `PendingLen`, `WriteOffset`, and `PopCryptoFrameTail` in `crypto_stream.go` to split large Initial ClientHellos (head + tail first, middle after) and randomly fragment CRYPTO frames, PING frames, and padding runs while preserving exact encoded packet length.
 * Disabled quic-go's default ClientHello scrambling when `ChromeParrot` is enabled (`newInitialCryptoStream`), prevented coalescing across encryption levels (`noCoalescing`) and split Handshake ACKs from Handshake CRYPTO (`splitAckFromCrypto`) for `ChromeParrot` clients, and added `PacketNumberLengthForHeaderChrome` / `SetLastDatagramPadding` for Chrome-matching packet number length selection.
 
-### Pluggable Congestion Control, Path/Datagram & HTTP/3 Extensions (`congestion/interface.go`, `monotime/time.go`, `internal/ackhandler/cc_adapter*.go`, `transport.go`, `connection.go`, `interface.go`, `http3/server.go`, `frame_sorter.go`, `internal/utils/tree/*`, `internal/utils/streamframe_interval.go`, `sys_conn.go`)
+### Pluggable Congestion Control, Path/Datagram & HTTP/3 Extensions (`congestion/interface.go`, `monotime/time.go`, `internal/ackhandler/cc_adapter*.go`, `transport.go`, `connection.go`, `interface.go`, `http3/server.go`, `frame_sorter.go`, `internal/utils/tree/*`, `internal/utils/streamframe_interval.go`, `sys_conn.go`, `sys_conn_windows.go`, `sys_conn_windows_test.go`)
 * Exported `congestion` (`CongestionControl`, `CongestionControlEx`, `RTTStatsProvider`) and `monotime` packages along with `internal/ackhandler/cc_adapter.go` / `cc_adapter_ex.go` and `Conn.SetCongestionControl` / `Conn.InitialPacketSize`.
-* Added `Transport.DisableGSO`, `Config.DisablePathManager` (direct remote address update on authenticated 1-RTT packets via `Conn.conn.ChangeRemoteAddr`), `Config.OmitMaxDatagramFrameSize`, `Config.AssumePeerMaxDatagramFrameSize`, `Config.MaxDatagramFrameSize`, `Conn.SetRemoteAddr`, `Conn.Config`, `frame_sorter.go` tree-backed interval tracking (`internal/utils/tree`, `internal/utils/streamframe_interval.go`), `sys_conn.go` platform/socket adjustments, and `http3/server.go` updates.
+* Added `Transport.DisableGSO` (plumbed through `sys_conn.go`, `sys_conn_windows.go`, and `sys_conn_windows_test.go`), `Config.DisablePathManager` (direct remote address update on authenticated 1-RTT packets via `Conn.conn.ChangeRemoteAddr`), `Config.OmitMaxDatagramFrameSize`, `Config.AssumePeerMaxDatagramFrameSize`, `Config.MaxDatagramFrameSize`, `Conn.SetRemoteAddr`, `Conn.Config`, `frame_sorter.go` tree-backed interval tracking (`internal/utils/tree`, `internal/utils/streamframe_interval.go`), and `http3/server.go` updates.
 
 ---
 
@@ -74,6 +75,7 @@ The modifications against the original upstream baseline fall into two groups:
   - `internal/ackhandler/lost_packet_tracker.go`: Checked `if t.maxLength <= 0 { return }` before slice-length comparison in `Add` and shifted elements in-place on full tracker.
   - `connection.go`: Guarded `s.config.MaxDatagramFrameSize > 0` instead of `!= 0` so negative values do not override `wire.MaxDatagramSize`.
   - `example/main.go`: Bounded `/demo/echo` request body reads with `io.LimitReader(r.Body, 10<<20)`.
+  - `quicvarint/varint_test.go`: Converted `maxVarInt8+1` explicitly to `uint64` in `fmt.Sprintf` assertions so `quicvarint` tests compile cleanly on 32-bit architectures.
 * **Timer Leaks & CRC Table Caching**:
   - `path_manager_outgoing.go` (`Path.Probe`) & `testutils/simnet/simconn.go` (`ReadFrom`): Reused/stopped `*time.Timer` instead of leaking `time.After` / per-iteration timers.
   - `qlog/types.go`: Cached `castagnoliCRC32Table` at package level instead of rebuilding it per datagram checksum call.
@@ -109,7 +111,8 @@ The modifications against the original upstream baseline fall into two groups:
 | `send_queue.go` / `send_queue_test.go` | **Modified** | **Bugfixes & Testing** | `Send` / `Run` / `SendProbe` buffer release and `SendProbe(nil, ...)` nil guard, plus unit tests. |
 | `frame_sorter.go` / `_test.go` / `internal/utils/tree/*` / `internal/utils/streamframe_interval.go` | **Modified / Added** | **Features** | Tree-backed stream frame interval sorter. |
 | `conn_id_generator.go` / `conn_id_manager.go` / `datagram_queue.go` / `framer.go` / `http3/state_tracking_stream.go` / `internal/utils/ringbuffer/ringbuffer.go` / `path_manager.go` / `path_manager_outgoing.go` / `receive_stream.go` / `retransmission_queue.go` / `send_stream.go` / `streams_map_outgoing.go` | **Modified** | **Bugfixes** | Dequeued element pointer clearing / nil resets, `datagramQueue` conditional alloc & close cleanup, and reusable/stopped timers in `Path.Probe`. |
-| `sni.go` / `token_store.go` / `qlog/types.go` / `sys_conn.go` / `http3/server.go` / `testutils/simnet/simconn.go` / `example/main.go` | **Modified** | **Features & Bugfixes** | `sniPos == -1` guard, `token_store` capacity guard, cached `castagnoliCRC32Table`, `sys_conn.go` / `http3/server.go` adjustments, `SimConn` timer cleanup, and `/demo/echo` `LimitReader`. |
+| `sni.go` / `token_store.go` / `qlog/types.go` / `sys_conn.go` / `sys_conn_windows.go` / `sys_conn_windows_test.go` / `http3/server.go` / `testutils/simnet/simconn.go` / `example/main.go` | **Modified** | **Features & Bugfixes** | `sniPos == -1` guard, `token_store` capacity guard, cached `castagnoliCRC32Table`, `disableGSO` socket plumbing across `sys_conn*.go`, `http3/server.go` adjustments, `SimConn` timer cleanup, and `/demo/echo` `LimitReader`. |
+| `quicvarint/varint_test.go` | **Modified** | **Bugfixes** | Explicit `uint64(maxVarInt8+1)` conversion in `fmt.Sprintf` assertions for 32-bit architectures. |
 | `integrationtests/self/chrome_parrot_test.go` / `datagram_test.go` | **Added / Modified** | **Testing** | ChromeParrot integration tests (including Ed25519 rejection) and datagram integration tests. |
 | `go.mod` / `go.sum` / `module_rename.sh` / `mockgen.go` / `mock_send_conn_test.go` / `internal/mocks/ackhandler/sent_packet_handler.go` | **Modified / Added** | **Dependencies & Tooling** | Module rename to `github.com/apernet/quic-go`, added `github.com/metacubex/utls v1.9.0-patch21` replaced with `github.com/zhfreal/utls v1.9.0-patch21` (plus indirect `brotli v1.0.6`, `circl v1.6.4`, `compress v1.17.9`, `x/exp`), and regenerated mocks. |
 | `patch_statement.md` / `patched_statement.md` | **Added** | **Documentation** | Codebase change statement and `patched_statement.md -> patch_statement.md` symlink. |
